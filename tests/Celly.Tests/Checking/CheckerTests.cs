@@ -1,5 +1,8 @@
 using Celly.Checking;
+using Celly.Extensions;
+using Celly.Providers;
 using Celly.Types;
+using Celly.Values;
 using Xunit;
 
 namespace Celly.Tests.Checking;
@@ -168,5 +171,90 @@ public class CheckerTests
         AssertType("'abc'.matches('b')", CelType.Bool);
         AssertType("matches('abc', 'b')", CelType.Bool);
         AssertType("'abc'.size()", CelType.Int);
+    }
+
+    private static CelEnvSettings OptionalStructSettings() => new()
+    {
+        TypeProvider = new MsgProvider(),
+        Declarations =
+        [
+            new VariableDecl("m", CelType.Struct("Msg")),
+            new VariableDecl("d", CelType.Dyn),
+        ],
+        Libraries = [OptionalsLibrary.Instance],
+    };
+
+    private static void AssertCheckError(string expression, string expectedMessage, CelEnvSettings settings)
+    {
+        var result = Check(expression, settings);
+        Assert.True(result.HasErrors, $"expected a check error for: {expression}");
+        Assert.Contains(result.Issues, i => i.Message.Contains(expectedMessage, StringComparison.Ordinal));
+    }
+
+    // Issue #1: `.?` on a struct (and selection through an optional) must carry the field type.
+    [Fact]
+    public void OptionalFieldSelection_CarriesFieldType()
+    {
+        var s = OptionalStructSettings();
+        AssertType("m.s", CelType.String, s);
+        AssertType("m.?s", CelType.Optional(CelType.String), s);
+        AssertType("m.?s.orValue('')", CelType.String, s);
+        AssertType("m.?s.value()", CelType.String, s);
+        AssertType("m.?inner.?x", CelType.Optional(CelType.String), s);
+        AssertType("m.?inner.x", CelType.Optional(CelType.String), s);
+        AssertType("m.?inner.?x.orValue('')", CelType.String, s);
+        AssertType("optional.of(m).s", CelType.Optional(CelType.String), s);
+        AssertType("{'a': 1}.?a", CelType.Optional(CelType.Int), s);
+        AssertType("dyn(m).?s", CelType.Optional(CelType.Dyn), s);
+        AssertType("d.?s", CelType.Optional(CelType.Dyn), s);
+        AssertType("has(m.?inner.x)", CelType.Bool, s);
+    }
+
+    [Fact]
+    public void OptionalFieldSelection_ReportsTypeErrors()
+    {
+        var s = OptionalStructSettings();
+        AssertCheckError("m.?s.orValue('') > 5", "found no matching overload for '_>_' applied to '(string, int)'", s);
+        AssertCheckError("m.?ts.orValue(0)", "found no matching overload for 'orValue'", s);
+        AssertCheckError("m.?nope", "undefined field 'nope'", s);
+        AssertCheckError("m.?inner.nope", "undefined field 'nope'", s);
+        AssertCheckError("optional.of(1).x", "does not support field selection", s);
+    }
+
+    // Issue #1 (related): enabling optionals must not turn a plain index on dyn into an optional.
+    [Fact]
+    public void OptionalsLibrary_PlainIndexOnDynStaysDyn()
+    {
+        var s = OptionalStructSettings();
+        AssertType("d['k'] == 'a'", CelType.Bool, s);
+        AssertType("d['k']", CelType.Dyn, s);
+        AssertType("d[0]", CelType.Dyn, s);
+        AssertType("{'a': 1}['a']", CelType.Int, s);
+        AssertType("[1, 2][0]", CelType.Int, s);
+        AssertType("optional.of({'a': 1})['a']", CelType.Optional(CelType.Int), s);
+        AssertType("optional.of([1, 2])[0]", CelType.Optional(CelType.Int), s);
+        AssertType("{'a': 1}[?'a']", CelType.Optional(CelType.Int), s);
+        AssertType("[1, 2][?0]", CelType.Optional(CelType.Int), s);
+        AssertType("d[?'k']", CelType.Optional(CelType.Dyn), s);
+        AssertType("optional.of(d)['k']", CelType.Optional(CelType.Dyn), s);
+    }
+
+    private sealed class MsgProvider : ITypeProvider
+    {
+        public CelType? FindStructType(string name) => name is "Msg" or "Inner" ? CelType.Struct(name) : null;
+
+        public CelType? FindStructFieldType(string messageName, string fieldName) => (messageName, fieldName) switch
+        {
+            ("Msg", "s") => CelType.String,
+            ("Msg", "ts") => CelType.Timestamp,
+            ("Msg", "inner") => CelType.Struct("Inner"),
+            ("Inner", "x") => CelType.String,
+            _ => null,
+        };
+
+        public CelValue? FindIdent(string name) => null;
+
+        public CelValue NewValue(string messageName, IReadOnlyList<KeyValuePair<string, CelValue>> fields) =>
+            new ErrorValue("not supported");
     }
 }

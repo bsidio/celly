@@ -224,22 +224,56 @@ public sealed class Checker
         }
 
         var operandType = _substitution.Resolve(CheckExpr(select.Operand, scope));
+        var resultType = SelectFieldType(select, operandType, select.Field, optional: false);
+        return select.TestOnly ? CelType.Bool : resultType;
+    }
+
+    /// <summary>
+    /// <c>operand.?field</c> with a constant field name: typed like a plain select wrapped in
+    /// <c>optional</c> (cel-go's checkOptSelect), instead of through overload resolution, which
+    /// cannot see the field name and so could only answer <c>optional(dyn)</c> for structs.
+    /// </summary>
+    private CelType CheckOptSelect(CallExpr call, string field, TypeEnv scope)
+    {
+        _typeMap[call.Args[1].Id] = CelType.String;
+        var operandType = _substitution.Resolve(CheckExpr(call.Args[0], scope));
+        if (operandType.Kind == CelTypeKind.Error)
+        {
+            return CelType.Error; // avoid cascading diagnostics
+        }
+
+        var targetType = TypeSubstitution.IsOptional(operandType) && operandType.Parameters.Count == 1
+            ? _substitution.Resolve(operandType.Parameters[0])
+            : operandType;
+        _callReferences[call.Id] =
+            [targetType.Kind == CelTypeKind.Map ? "select_optional_field_map" : "select_optional_field"];
+        return SelectFieldType(call, operandType, field, optional: true);
+    }
+
+    /// <summary>
+    /// Field selection on a map or struct. An optional operand is unwrapped and the result
+    /// re-wrapped, so <c>a.?b.c</c> and <c>a.?b.?c</c> are both <c>optional(C)</c>.
+    /// </summary>
+    private CelType SelectFieldType(Expr expr, CelType operandType, string field, bool optional)
+    {
+        var optionalOperand = TypeSubstitution.IsOptional(operandType) && operandType.Parameters.Count == 1;
+        var targetType = optionalOperand ? _substitution.Resolve(operandType.Parameters[0]) : operandType;
         CelType resultType;
-        switch (operandType.Kind)
+        switch (targetType.Kind)
         {
             case CelTypeKind.Map:
-                resultType = operandType.Parameters[1];
+                resultType = targetType.Parameters[1];
                 break;
             case CelTypeKind.Dyn or CelTypeKind.Error or CelTypeKind.TypeParam:
                 resultType = CelType.Dyn;
                 break;
             case CelTypeKind.Struct:
-                var fieldType = _provider.FindStructFieldType(operandType.Name, select.Field);
+                var fieldType = _provider.FindStructFieldType(targetType.Name, field);
                 if (fieldType is null)
                 {
-                    resultType = _provider.FindStructType(operandType.Name) is null
+                    resultType = _provider.FindStructType(targetType.Name) is null
                         ? CelType.Dyn // unknown message type (no provider registered): stay dynamic
-                        : ReportType(select, $"undefined field '{select.Field}'");
+                        : ReportType(expr, $"undefined field '{field}'");
                 }
                 else
                 {
@@ -247,16 +281,13 @@ public sealed class Checker
                 }
 
                 break;
-            case CelTypeKind.Opaque when TypeSubstitution.IsOptional(operandType):
-                // Optional chaining: selecting through an optional yields an optional.
-                resultType = CelType.Optional(CelType.Dyn);
-                break;
             default:
-                resultType = ReportType(select, $"type '{operandType}' does not support field selection");
-                break;
+                return ReportType(expr, $"type '{targetType}' does not support field selection");
         }
 
-        return select.TestOnly ? CelType.Bool : resultType;
+        return (optional || optionalOperand) && _substitution.Resolve(resultType).Kind != CelTypeKind.Error
+            ? CelType.Optional(resultType)
+            : resultType;
     }
 
     private void StampChain(Expr expr, CelType type)
@@ -284,6 +315,12 @@ public sealed class Checker
 
     private CelType CheckCall(CallExpr call, TypeEnv scope)
     {
+        if (call is { Target: null, Function: Operators.OptSelect, Args: [_, ConstExpr { Value.Kind: ConstantKind.String } fieldConst] }
+            && scope.FindFunction(Operators.OptSelect) is not null)
+        {
+            return CheckOptSelect(call, fieldConst.Value.StringValue, scope);
+        }
+
         // Resolve the function through the container; receiver-style calls may also be
         // namespace-qualified global functions (a.b.f(x) where a.b.f is declared).
         FunctionDecl? decl = null;
@@ -343,10 +380,23 @@ public sealed class Checker
         }
 
         var receiverStyle = call.Target is not null && isInstance;
+
+        // `x[i]` chains through an optional only when x IS an optional. A dyn operand is assignable
+        // to optional(...) too, which would otherwise type every index into dyn data as an optional.
+        // Conversely, for optional indexing (`x[?i]`, or `x[i]` on an optional) the first matching
+        // overload wins, so the dyn fallback overload does not widen map(K, V)[?k] to optional(dyn).
+        var isIndex = call.Function == Operators.Index && argTypes.Length == 2;
+        var plainIndex = isIndex && !TypeSubstitution.IsOptional(_substitution.Resolve(argTypes[0]));
+        var firstMatchWins = (isIndex && !plainIndex) || call.Function == Operators.OptIndex;
         CelType? resultType = null;
         foreach (var overload in decl.Overloads)
         {
             if (overload.ArgTypes.Count != argTypes.Length || overload.IsInstance != receiverStyle)
+            {
+                continue;
+            }
+
+            if (plainIndex && TypeSubstitution.IsOptional(overload.ArgTypes[0]))
             {
                 continue;
             }
@@ -381,6 +431,10 @@ public sealed class Checker
             }
 
             matchedOverloads.Add(overload.Id);
+            if (firstMatchWins)
+            {
+                break;
+            }
         }
 
         if (resultType is null)
