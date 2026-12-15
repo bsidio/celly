@@ -18,10 +18,17 @@ tests/Celly.Benchmarks` and `go test -bench=.` in `benchmarks/celgo/`.*
 |---|--:|--:|--:|--:|
 | Simple `x + 1 > 3 && name.startsWith('h')` | 129 ns | **107 ns** | 152 ns | 1,112 ns |
 | Comprehension `items.filter(…).map(…).exists(…)` (100 elems) | **14.8 µs** | 22.5 µs | 32.0 µs | 81.8 µs |
-| Extension-heavy `upperAscii/substring/join/string/math.greatest` | **11.6 µs** | 25.9 µs | — † | — † |
+| Extension-heavy `upperAscii/substring/join/string/math.greatest` | **≈12 µs** ‡ | 25.9 µs | — † | — † |
 
 † Neither Cel.NET nor TELUS `Cel` ships the strings/math extensions, so the expression
 won't compile there.
+
+‡ Estimate. The previous figure (11.6 µs) timed an evaluation error, because
+`math.greatest(items)` did not evaluate for a list-valued argument. The corrected workload
+was measured on a different Apple Silicon machine (13.1 µs Celly vs 27.4 µs cel-go) and scaled
+to this table's machine using cel-go's results for the other rows (≈1.05–1.08× slower there).
+Re-run `dotnet run -c Release --project tests/Celly.Benchmarks -- --filter '*Celly_Eval_Extensions*'`
+to replace it with a direct measurement.
 
 **Celly is the fastest .NET CEL implementation of the three** — ~1.2× faster than Cel.NET
 and ~6–9× faster than TELUS `Cel` on these workloads, allocating far less in every case. Note
@@ -43,8 +50,8 @@ Three things stand out:
   cel-go itself** (15.1 µs vs 22.5 µs, ~1.5×). The [rope-based list
   concatenation](internals/values.md) turns the `@result + [element]` accumulation pattern
   from O(n²) into O(n), which is exactly where comprehension cost concentrates.
-- **On extension-heavy expressions (strings + math), Celly is ~2.2× faster than cel-go**
-  (11.6 µs vs 25.9 µs) — the extension functions ride the same tree-walk hot path with no
+- **On extension-heavy expressions (strings + math), Celly is ~2× faster than cel-go**
+  (≈12 µs vs 25.9 µs) — the extension functions ride the same tree-walk hot path with no
   dispatch penalty.
 
 Allocation differs by runtime and isn't directly comparable across the Go/.NET boundary:

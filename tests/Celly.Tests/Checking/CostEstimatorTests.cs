@@ -69,6 +69,39 @@ public class CostEstimatorTests
         Assert.True(cost.Max >= 100, $"cost should scale with the 100-element range, got {cost}");
     }
 
+    [Theory]
+    [InlineData("math.greatest(items)")]
+    [InlineData("math.least(items)")]
+    public void Math_extrema_over_a_list_scale_with_its_size(string expression)
+    {
+        var settings = new CelEnvSettings
+        {
+            Libraries = [Extensions.MathLibrary.Instance],
+            Declarations = [new VariableDecl("items", CelType.List(CelType.Int))],
+        };
+
+        // The call scans every element, so an unhinted list must not estimate as a constant.
+        Assert.True(Estimate(expression, settings).IsUnbounded);
+
+        var hinted = Estimate(expression, settings, new FixedSize(1_000));
+        Assert.False(hinted.IsUnbounded, $"expected a finite bound, got {hinted}");
+        Assert.True(hinted.Max >= 1_000, $"cost should scale with the 1000-element list, got {hinted}");
+    }
+
+    [Fact]
+    public void Math_extrema_over_scalars_stay_cheap()
+    {
+        var settings = new CelEnvSettings
+        {
+            Libraries = [Extensions.MathLibrary.Instance],
+            Declarations = [new VariableDecl("x", CelType.Int)],
+        };
+
+        var cost = Estimate("math.greatest(x)", settings);
+        Assert.False(cost.IsUnbounded);
+        Assert.True(cost.Max <= 3, $"expected a small bound, got {cost}");
+    }
+
     [Fact]
     public void Nested_comprehensions_compound_multiplicatively()
     {
