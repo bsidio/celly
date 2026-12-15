@@ -106,6 +106,11 @@ public sealed class CostEstimator
                 // Membership scans the collection operand.
                 case "in_list" or "in_map":
                     return FromSize(SizeOf(operands[^1]));
+
+                // math.greatest/least over a list visits every element.
+                case "math_max_list_int" or "math_max_list_uint" or "math_max_list_double"
+                    or "math_min_list_int" or "math_min_list_uint" or "math_min_list_double":
+                    return FromSize(SizeOf(operands[0]));
             }
         }
 

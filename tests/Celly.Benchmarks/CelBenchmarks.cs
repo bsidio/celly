@@ -99,6 +99,13 @@ public class CelBenchmarks
         var items = Enumerable.Range(0, 100).Select(i => (long)i).ToList();
         _args = new Dictionary<string, object?> { ["x"] = 42L, ["name"] = "hello", ["items"] = items };
         _celnetArgs = new Dictionary<string, object> { ["x"] = 42L, ["name"] = "hello", ["items"] = items };
+
+        var expected = "HE" + string.Join(",", items) + "99";
+        var result = _cellyExtensions.Eval(_args);
+        if (result is not StringValue text || text.Value != expected)
+        {
+            throw new InvalidOperationException($"The extensions workload returned an unexpected result ({result}).");
+        }
     }
 
     // ---- Celly-only pipeline costs ----

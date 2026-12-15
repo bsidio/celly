@@ -9,8 +9,6 @@ namespace Celly.Extensions;
 /// <summary>The math extension: greatest/least, rounding, abs/sign, bitwise ops, NaN/Inf tests, sqrt.</summary>
 public static class MathLibrary
 {
-    private static readonly CelType A = CelType.TypeParam("A");
-
     public static readonly CelLibrary Instance = new()
     {
         Name = "math",
@@ -22,8 +20,8 @@ public static class MathLibrary
         Functions = Register,
         FunctionDecls =
         [
-            new FunctionDecl("math.@max", [new OverloadDecl("math_max_list", [CelType.List(A)], A)]),
-            new FunctionDecl("math.@min", [new OverloadDecl("math_min_list", [CelType.List(A)], A)]),
+            MinMaxDecl("max"),
+            MinMaxDecl("min"),
             Unary("math.ceil", CelType.Double, CelType.Double),
             Unary("math.floor", CelType.Double, CelType.Double),
             Unary("math.round", CelType.Double, CelType.Double),
@@ -62,6 +60,19 @@ public static class MathLibrary
         ],
     };
 
+    // Like cel-go, only numeric scalars and lists of numeric scalars type-check. dyn (and list(dyn))
+    // matches every overload, so its result is dyn.
+    private static FunctionDecl MinMaxDecl(string name) =>
+        new($"math.@{name}",
+        [
+            new OverloadDecl($"math_{name}_int", [CelType.Int], CelType.Int),
+            new OverloadDecl($"math_{name}_uint", [CelType.Uint], CelType.Uint),
+            new OverloadDecl($"math_{name}_double", [CelType.Double], CelType.Double),
+            new OverloadDecl($"math_{name}_list_int", [CelType.List(CelType.Int)], CelType.Int),
+            new OverloadDecl($"math_{name}_list_uint", [CelType.List(CelType.Uint)], CelType.Uint),
+            new OverloadDecl($"math_{name}_list_double", [CelType.List(CelType.Double)], CelType.Double),
+        ]);
+
     private static FunctionDecl Unary(string name, CelType arg, CelType result) =>
         new(name, [new OverloadDecl(name.Replace('.', '_').Replace("@", string.Empty), [arg], result)]);
 
@@ -91,11 +102,9 @@ public static class MathLibrary
             return ctx.ReportError("math.greatest/least requires at least one argument");
         }
 
-        // Normalize to a single-list call: math.@max([a, b, …]).
-        var list = args.Count == 1 && args[0] is ListExpr existing
-            ? (Expr)existing
-            : ctx.NewList([.. args]);
-        return ctx.NewGlobalCall(function, list);
+        // A single expression may already evaluate to a list, regardless of its AST shape.
+        var argument = args.Count == 1 ? args[0] : ctx.NewList([.. args]);
+        return ctx.NewGlobalCall(function, argument);
     }
 
     private static void Register(Stdlib.FunctionRegistry registry)
@@ -181,6 +190,11 @@ public static class MathLibrary
 
     private static CelValue MinMax(CelValue[] args, bool max)
     {
+        if (args is [IntValue or UintValue or DoubleValue])
+        {
+            return args[0];
+        }
+
         if (args is not [ListValue list])
         {
             return ErrorValue.NoSuchOverload();

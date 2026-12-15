@@ -66,8 +66,11 @@ comprehensions, and `math.greatest` work:
   is the bound variable: `fold(#unused, [], v = init, false, v, expr)`. The loop never
   runs; the machinery is reused purely for scoping.
 - **`optMap`** builds `hasValue() ? optional.of(bind(v, value(), f)) : optional.none()`.
-- **`math.greatest(a, b, c)`** is variadic — a var-arg macro normalizes any arity into
-  one call: `math.@max([a, b, c])`.
+- **`math.greatest(a, b, c)`** expands to `math.@max([a, b, c])`. A single argument
+  passes through as `math.@max(arg)` and can evaluate to a number or a non-empty list
+  of numbers. As in cel-go, the checker only accepts numeric scalars and lists of
+  `int`/`uint`/`double` (or `dyn`) there. `math.least` follows the same rules and calls
+  `math.@min`.
 - **`cel.block([e0, e1], r)`** (optimizer form) rewrites `cel.index(i)` references into
   variables and nests bind-comprehensions — a genuine AST-to-AST transform.
 - A macro can **decline** by returning null — `cel.bind` only fires when the receiver is
