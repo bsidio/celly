@@ -370,6 +370,13 @@ public sealed class NativeTypeProvider : ITypeProvider, ITypeAdapter
                 return CelType.Map(MapClrType(args[0]), MapClrType(args[1]));
             }
 
+            // IDictionary<K,V> / IReadOnlyDictionary<K,V> (the interface types themselves do not
+            // derive from the non-generic IDictionary) are maps too, not lists of key/value pairs.
+            if (FindDictionaryTypeArguments(type) is { } kv)
+            {
+                return CelType.Map(MapClrType(kv.Key), MapClrType(kv.Value));
+            }
+
             if (args.Length == 1 && typeof(System.Collections.IEnumerable).IsAssignableFrom(type))
             {
                 return CelType.List(MapClrType(args[0]));
@@ -387,6 +394,22 @@ public sealed class NativeTypeProvider : ITypeProvider, ITypeAdapter
         }
 
         return CelType.Dyn;
+    }
+
+    private static KeyValuePair<Type, Type>? FindDictionaryTypeArguments(Type type)
+    {
+        foreach (var candidate in type.GetInterfaces().Prepend(type))
+        {
+            if (candidate.IsGenericType
+                && candidate.GetGenericTypeDefinition() is var definition
+                && (definition == typeof(IDictionary<,>) || definition == typeof(IReadOnlyDictionary<,>)))
+            {
+                var args = candidate.GetGenericArguments();
+                return new KeyValuePair<Type, Type>(args[0], args[1]);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>CEL value → CLR value for a property/parameter slot; error out-param on mismatch.</summary>
