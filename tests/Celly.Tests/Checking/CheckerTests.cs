@@ -239,6 +239,36 @@ public class CheckerTests
         AssertType("optional.of(d)['k']", CelType.Optional(CelType.Dyn), s);
     }
 
+    // Issue #2: `_[?_]` must only accept maps and lists (or optionals of them), as in cel-go; a catch-all
+    // (dyn, dyn) overload let non-indexable operands pass the check and fail at evaluation.
+    [Theory]
+    [InlineData("m[?'k']")]
+    [InlineData("m[?0]")]
+    [InlineData("1[?'k']")]
+    [InlineData("'abc'[?0]")]
+    [InlineData("optional.of(1)[?'k']")]
+    [InlineData("optional.of('abc')[?0]")]
+    public void OptionalIndex_RejectsNonIndexableOperands(string expression)
+    {
+        AssertCheckError(expression, "found no matching overload for '_[?_]'", OptionalStructSettings());
+    }
+
+    [Fact]
+    public void OptionalIndex_KeepsPreciseAndDynTypes()
+    {
+        var s = OptionalStructSettings();
+        AssertType("d[?'k']", CelType.Optional(CelType.Dyn), s);
+        AssertType("d[?0]", CelType.Optional(CelType.Dyn), s);
+        AssertType("dyn(m)[?'k']", CelType.Optional(CelType.Dyn), s);
+        AssertType("optional.of(d)[?'k']", CelType.Optional(CelType.Dyn), s);
+        AssertType("{'a': 1}[?'a']", CelType.Optional(CelType.Int), s);
+        AssertType("[1, 2][?0]", CelType.Optional(CelType.Int), s);
+        AssertType("optional.of({'a': 1})[?'a']", CelType.Optional(CelType.Int), s);
+        AssertType("optional.of([1, 2])[?0]", CelType.Optional(CelType.Int), s);
+        AssertType("{'a': {'b': 1}}[?'a'][?'b']", CelType.Optional(CelType.Int), s);
+        AssertType("[[1], [2]][?0][?0]", CelType.Optional(CelType.Int), s);
+    }
+
     private sealed class MsgProvider : ITypeProvider
     {
         public CelType? FindStructType(string name) => name is "Msg" or "Inner" ? CelType.Struct(name) : null;

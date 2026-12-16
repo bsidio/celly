@@ -39,6 +39,15 @@ public sealed class User
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+public sealed class Inventory
+{
+    public Dictionary<string, long> Stock { get; set; } = [];
+
+    public IDictionary<string, long> Limits { get; set; } = new Dictionary<string, long>();
+
+    public IReadOnlyDictionary<string, long> Reserved { get; set; } = new Dictionary<string, long>();
+}
+
 public class NativeTypeProviderTests
 {
     private static readonly NativeTypeProvider Provider = NativeTypeProvider.FromTypes(typeof(User));
@@ -218,6 +227,70 @@ public class NativeTypeProviderTests
 
         var different = "Celly.Tests.Providers.Address{city: 'A', country: 'B'} == Celly.Tests.Providers.Address{city: 'A', country: 'C'}";
         Assert.False(Assert.IsType<BoolValue>(Eval(different, Amy)).Value);
+    }
+
+    // ---- dictionary interface properties -----------------------------------------------------------
+
+    private static readonly NativeTypeProvider InventoryProvider = NativeTypeProvider.FromTypes(typeof(Inventory));
+
+    private static readonly Inventory Stocked = new()
+    {
+        Stock = new Dictionary<string, long> { ["a"] = 1 },
+        Limits = new Dictionary<string, long> { ["a"] = 1 },
+        Reserved = new Dictionary<string, long> { ["a"] = 1 },
+    };
+
+    private static CelEnv InventoryEnv() => CelEnv.Create(new CelEnvSettings
+    {
+        TypeProvider = InventoryProvider,
+        Adapter = InventoryProvider,
+        Declarations = [new VariableDecl("inv", CelType.Struct("Celly.Tests.Providers.Inventory"))],
+        Libraries = [Celly.Extensions.OptionalsLibrary.Instance],
+    });
+
+    // Dictionary<K,V>, IDictionary<K,V> and IReadOnlyDictionary<K,V> properties are all maps. The two
+    // interface types do not derive from the non-generic IDictionary, so they used to be typed as lists.
+    [Theory]
+    [InlineData("inv.stock")]
+    [InlineData("inv.limits")]
+    [InlineData("inv.reserved")]
+    public void DictionaryPropertiesAreMaps(string expression)
+    {
+        var env = InventoryEnv();
+        var ast = env.Parse(expression).Ast!;
+        var check = env.Check(ast);
+        Assert.False(check.HasErrors, string.Join("; ", check.Issues));
+        Assert.True(
+            TypeSubstitution.StructuralEquals(CelType.Map(CelType.String, CelType.Int), check.TypeOf(ast.Expr)),
+            $"unexpected type {check.TypeOf(ast.Expr)}");
+    }
+
+    [Theory]
+    [InlineData("inv.limits['a'] == 1")]
+    [InlineData("inv.reserved['a'] == 1")]
+    [InlineData("inv.reserved.a == 1")]
+    [InlineData("'a' in inv.reserved")]
+    [InlineData("inv.reserved.size() == 1")]
+    [InlineData("inv.reserved == {'a': 1}")]
+    [InlineData("inv.reserved.map(k, k) == ['a']")]
+    [InlineData("inv.limits[?'a'].orValue(0) == 1")]
+    [InlineData("inv.reserved[?'a'].orValue(0) == 1")]
+    [InlineData("inv.reserved[?'missing'].orValue(7) == 7")]
+    public void DictionaryPropertiesSupportMapOperations(string expression)
+    {
+        var env = InventoryEnv();
+        var parsed = env.Parse(expression);
+        var check = env.Check(parsed.Ast!);
+        Assert.False(check.HasErrors, string.Join("; ", check.Issues));
+        var result = env.Program(parsed.Ast!).Eval(new Dictionary<string, object?> { ["inv"] = Stocked });
+        Assert.True(Assert.IsType<BoolValue>(result).Value, expression);
+    }
+
+    [Fact]
+    public void DictionaryPropertiesRejectListStyleIndexing()
+    {
+        var env = InventoryEnv();
+        Assert.True(env.Check(env.Parse("inv.reserved[0]").Ast!).HasErrors);
     }
 
     // ---- snake_case conversion ---------------------------------------------------------------------

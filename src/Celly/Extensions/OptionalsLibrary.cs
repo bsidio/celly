@@ -44,7 +44,8 @@ public static class OptionalsLibrary
             [
                 new OverloadDecl("optional_map_index_value", [CelType.Map(A, B), A], CelType.Optional(B)),
                 new OverloadDecl("optional_list_index_int", [CelType.List(A), CelType.Int], CelType.Optional(A)),
-                new OverloadDecl("optional_index_dyn", [CelType.Dyn, CelType.Dyn], CelType.Optional(CelType.Dyn)),
+                new OverloadDecl("optional_optional_map_index_value", [CelType.Optional(CelType.Map(A, B)), A], CelType.Optional(B)),
+                new OverloadDecl("optional_optional_list_index_int", [CelType.Optional(CelType.List(A)), CelType.Int], CelType.Optional(A)),
             ]),
             // Plain indexing through an optional operand also chains optionally.
             new FunctionDecl(Operators.Index,
