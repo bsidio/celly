@@ -98,6 +98,7 @@ strings.quote('a"b')              // '"a\"b"'
 ```javascript
 math.greatest(1, 5, 3)            // 5 (variadic, mixed numerics allowed)
 math.least([2, 1.5, 3u])          // 1.5
+math.greatest(scores)             // any list-valued expression (list of int, uint or double)
 math.ceil(1.2)  math.floor(1.8)  math.round(1.5)  math.trunc(-1.9)
 math.abs(-5)    math.sign(-3.0)   math.sqrt(2)
 math.isNaN(x)   math.isInf(x)     math.isFinite(x)

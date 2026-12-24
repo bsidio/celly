@@ -1,6 +1,8 @@
 package celgobench
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/cel-go/cel"
@@ -81,7 +83,16 @@ func BenchmarkCelGo_Eval_Extensions(b *testing.B) {
 		cel.Variable("name", cel.StringType),
 		cel.Variable("items", cel.ListType(cel.IntType)),
 		ext.Strings(), ext.Math())
-	act := map[string]any{"name": "hello", "items": items()}
+	values := items()
+	act := map[string]any{"name": "hello", "items": values}
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = strconv.FormatInt(value, 10)
+	}
+	expected := "HE" + strings.Join(parts, ",") + "99"
+	if result, _, err := prg.Eval(act); err != nil || result == nil || result.Value() != expected {
+		b.Fatalf("extensions workload returned an unexpected result (%v), error %v", result, err)
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
